@@ -1,0 +1,287 @@
+ <!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LearningForFun</title>
+
+<style>
+body { font-family: 'Segoe UI', sans-serif; background: #f0f2f5; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
+.container { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.1); width: 100%; max-width: 450px; }
+input { width: 100%; padding: 12px; margin: 8px 0; border: 1px solid #ddd; border-radius: 6px; box-sizing: border-box; }
+button { width: 100%; padding: 12px; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; margin-top: 5px; }
+#signup-btn { background-color: #007bff; color: white; }
+#login-btn { background-color: #6c757d; color: white; }
+#logout-btn { background-color: #ff4d4d; color: white; width: auto; padding: 5px 10px; font-size: 11px; }
+#clear-btn { background-color: #ffc107; color: black; display: none; margin-bottom: 10px; width: 100%; }
+#chat-section { display: none; }
+#chat-box { height: 350px; border: 1px solid #eee; overflow-y: auto; padding: 15px; margin-bottom: 10px; background: #fafafa; border-radius: 8px; display: flex; flex-direction: column; }
+.message { margin-bottom: 12px; padding: 10px; border-radius: 8px; background: #fff; border: 1px solid #ddd; word-wrap: break-word; position: relative; }
+.message.mine { align-self: flex-end; background: #007bff; color: white; border: none; }
+.message b { display: block; font-size: 10px; margin-bottom: 3px; opacity: 0.8; }
+.admin-tool { font-size: 10px; margin-left: 8px; cursor: pointer; text-decoration: underline; color: #dc3545; }
+.mute-msg { color: #dc3545; text-align: center; font-weight: bold; padding: 10px; display: none; }
+.error { color: #dc3545; text-align: center; font-size: 13px; margin-top: 10px; }
+.success { color: green; font-size: 12px; margin-top: -5px; margin-bottom: 5px; }
+.toggle-admin-tools { cursor: pointer; font-size: 12px; color: #007bff; margin-top: 5px; display:inline-block; }
+.admin-tools { display: none; margin-top: 5px; }
+#side-panel { position: fixed; right: 0; top: 0; height: 100%; width: 220px; background: #fff; border-left: 1px solid #ddd; padding: 10px; display: none; overflow-y: auto; }
+#mute-list { font-size: 12px; margin-top: 10px; }
+</style>
+</head>
+
+<body>
+<div class="container">
+
+<div id="auth-section">
+<h2 style="text-align:center;">Messenger</h2>
+
+<input type="text" id="nickname" placeholder="Username (3-20 letters/numbers/_ only)">
+<div id="username-status" class="success"></div>
+
+<input type="email" id="email" placeholder="Email">
+<input type="password" id="password" placeholder="Password (6+ chars)">
+<button id="signup-btn">Create Account</button>
+<button id="login-btn">Login</button>
+<p id="error-msg" class="error"></p>
+</div>
+
+<div id="chat-section">
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+<span id="user-display" style="font-weight:bold;color:#007bff;"></span>
+<button id="logout-btn">Logout</button>
+</div>
+
+<button id="clear-btn">⚠️ CLEAR ALL MESSAGES (ADMIN)</button>
+<div id="chat-box"></div>
+
+<div id="input-area">
+<div style="display:flex;gap:5px;">
+<input type="text" id="message-input" placeholder="Type here...">
+<button id="send-btn" style="width:70px;background:#007bff;color:white;margin:0;">Send</button>
+</div>
+</div>
+
+<div id="mute-notice" class="mute-msg">You are muted.</div>
+</div>
+
+</div>
+
+<div id="side-panel">
+<h4>Muted Users</h4>
+<div id="mute-list"></div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+import { getFirestore, collection, addDoc, getDoc, doc, setDoc, deleteDoc, query, orderBy, onSnapshot, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+const firebaseConfig = {
+apiKey: "AIzaSyCZ2l-72nEhMzkEFnPtcykcg6RWrEJyTOs",
+authDomain: "brower-6b58d.firebaseapp.com",
+projectId: "brower-6b58d",
+storageBucket: "brower-6b58d.firebasestorage.app",
+messagingSenderId: "39885165788",
+appId: "1:39885165788:web:fd939a3af288571144d019"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const ADMIN_EMAIL = "idkjames147@gmail.com";
+
+const reservedNames = ["admin","owner","mod","moderator","staff","James"];
+const MUTE_DEFAULT = 5;
+
+// ---------------- Signup ----------------
+document.getElementById("signup-btn").onclick = async () => {
+    const email = document.getElementById("email").value.trim();
+    const pass = document.getElementById("password").value;
+    const name = document.getElementById("nickname").value.trim();
+    const key = name.toLowerCase();
+    if(!/^[a-zA-Z0-9_]{3,20}$/.test(name)){ alert("Invalid username."); return; }
+    if(reservedNames.includes(key)){ alert("Reserved username."); return; }
+    try{
+        const usernameRef = doc(db,"usernames",key);
+        const usernameSnap = await getDoc(usernameRef);
+        if(usernameSnap.exists()){ alert("Username taken"); return; }
+        const res = await createUserWithEmailAndPassword(auth,email,pass);
+        await updateProfile(res.user,{displayName:name});
+        await setDoc(usernameRef,{uid:res.user.uid,createdAt:serverTimestamp()});
+        await setDoc(doc(db,"users",res.user.uid),{mutedUntil:null,createdAt:serverTimestamp()});
+        alert("Account created! You can now login.");
+    } catch(err){ alert(err.message); }
+};
+
+// ---------------- Login & Logout ----------------
+document.getElementById("login-btn").onclick = () => {
+    signInWithEmailAndPassword(auth,
+        document.getElementById("email").value,
+        document.getElementById("password").value
+    ).catch(err=>document.getElementById("error-msg").innerText=err.message);
+};
+document.getElementById("logout-btn").onclick = () => signOut(auth);
+
+// ---------------- Send message ----------------
+async function send(){
+    const uid = auth.currentUser.uid;
+    const userSnap = await getDoc(doc(db,"users",uid));
+    const now = Date.now();
+    if(userSnap.exists() && userSnap.data().mutedUntil){
+        const muteTime = userSnap.data().mutedUntil.toMillis();
+        if(now < muteTime){
+            const minutesLeft = Math.ceil((muteTime-now)/60000);
+            document.getElementById("input-area").innerHTML = `<div style="color:red;text-align:center;">You are muted for ${minutesLeft} min</div>`;
+            return;
+        } else {
+            await setDoc(doc(db,"users",uid),{mutedUntil:null},{merge:true});
+        }
+    }
+    const text = document.getElementById("message-input").value.trim();
+    if(!text) return;
+    await addDoc(collection(db,"messages"),{
+        name:auth.currentUser.displayName,
+        uid:uid,
+        text:text,
+        time:serverTimestamp()
+    });
+    document.getElementById("message-input").value="";
+}
+document.getElementById("send-btn").onclick = send;
+
+// ---------------- Clear chat ----------------
+document.getElementById("clear-btn").onclick = async () => {
+    if(auth.currentUser.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) return;
+    const snap = await getDocs(collection(db,"messages"));
+    const batch = writeBatch(db);
+    snap.forEach(d=>batch.delete(doc(db,"messages",d.id)));
+    await batch.commit();
+};
+
+// ---------------- Listen messages ----------------
+function listenMessages(){
+    const q = query(collection(db,"messages"),orderBy("time","asc"));
+    onSnapshot(q,snap=>{
+        const chatBox = document.getElementById("chat-box");
+        chatBox.innerHTML = "";
+        const isAdmin = auth.currentUser.email.toLowerCase()===ADMIN_EMAIL.toLowerCase();
+        snap.forEach(docSnap=>{
+            const m = docSnap.data();
+            const mine = m.uid === auth.currentUser.uid;
+            const div = document.createElement("div");
+            div.className = `message ${mine?"mine":""}`;
+            const verified = m.name.toLowerCase()==="system"?" ✔️":"";
+            
+            let adminControls = "";
+            if(isAdmin && !mine){
+                adminControls = `
+                <div class="toggle-admin-tools">⬇️ Admin</div>
+                <div class="admin-tools">
+                    <input type="number" min="1" value="${MUTE_DEFAULT}" class="mute-time-input" style="width:50px;"/>
+                    <button class="mute-btn" data-uid="${m.uid}">Mute</button>
+                    <button class="unmute-btn" data-uid="${m.uid}">Unmute</button>
+                    <button class="delete-btn" data-id="${docSnap.id}">Delete</button>
+                </div>`;
+            }
+
+            div.innerHTML = `<b>${m.name}${verified}</b>${m.text}<br>${adminControls}`;
+            chatBox.appendChild(div);
+
+            const toggleBtn = div.querySelector(".toggle-admin-tools");
+            if(toggleBtn){
+                toggleBtn.onclick = () => {
+                    const tools = div.querySelector(".admin-tools");
+                    tools.style.display = tools.style.display==="none"?"block":"none";
+                }
+            }
+
+            const muteBtn = div.querySelector(".mute-btn");
+            if(muteBtn){
+                muteBtn.onclick = async ()=>{
+                    const uid = muteBtn.dataset.uid;
+                    const minutes = parseInt(div.querySelector(".mute-time-input").value)||MUTE_DEFAULT;
+                    await setDoc(doc(db,"users",uid),{mutedUntil:new Date(Date.now()+minutes*60000)},{merge:true});
+                }
+            }
+            const unmuteBtn = div.querySelector(".unmute-btn");
+            if(unmuteBtn){
+                unmuteBtn.onclick = async ()=>{
+                    const uid = unmuteBtn.dataset.uid;
+                    await setDoc(doc(db,"users",uid),{mutedUntil:null},{merge:true});
+                }
+            }
+            const deleteBtn = div.querySelector(".delete-btn");
+            if(deleteBtn){
+                deleteBtn.onclick = async ()=>{
+                    await deleteDoc(doc(db,"messages",deleteBtn.dataset.id));
+                }
+            }
+        });
+        chatBox.scrollTop = chatBox.scrollHeight;
+    });
+}
+
+// ---------------- Listen muted users ----------------
+function listenMuted(){
+    const q = query(collection(db,"users"));
+    onSnapshot(q,snap=>{
+        const list = document.getElementById("mute-list");
+        list.innerHTML="";
+        snap.forEach(docSnap=>{
+            const data = docSnap.data();
+            if(data.mutedUntil && data.mutedUntil.toMillis() > Date.now()){
+                const minutesLeft = Math.ceil((data.mutedUntil.toMillis()-Date.now())/60000);
+                const div = document.createElement("div");
+                div.innerHTML = `${docSnap.id}<br><span style="color:red;">${minutesLeft} min</span>
+                    <br><button data-uid="${docSnap.id}">Unmute</button>`;
+                list.appendChild(div);
+                div.querySelector("button").onclick = async ()=>{
+                    await setDoc(doc(db,"users",docSnap.id),{mutedUntil:null},{merge:true});
+                }
+            }
+        });
+    });
+}
+
+// ---------------- Auth state ----------------
+onAuthStateChanged(auth,user=>{
+    if(user){
+        document.getElementById("auth-section").style.display="none";
+        document.getElementById("chat-section").style.display="block";
+        const isAdmin = user.email.toLowerCase()===ADMIN_EMAIL.toLowerCase();
+        document.getElementById("user-display").innerText = user.displayName + (isAdmin?" 👑":"");
+        document.getElementById("clear-btn").style.display = isAdmin?"block":"none";
+        document.getElementById("side-panel").style.display = isAdmin?"block":"none";
+        if(isAdmin) listenMuted();
+
+        // ---------------- Live listener for own muted state ----------------
+        const userRef = doc(db, "users", user.uid);
+        onSnapshot(userRef, (snap) => {
+            const inputArea = document.getElementById("input-area");
+            if(snap.exists()){
+                const muteData = snap.data().mutedUntil;
+                if(muteData && muteData.toMillis() > Date.now()){
+                    const minutesLeft = Math.ceil((muteData.toMillis() - Date.now()) / 60000);
+                    inputArea.innerHTML = `<div style="color:red;text-align:center;">You are muted for ${minutesLeft} min</div>`;
+                } else {
+                    inputArea.innerHTML = `
+                    <div style="display:flex; gap:5px;">
+                        <input type="text" id="message-input" placeholder="Type here...">
+                        <button id="send-btn" style="width:70px;background:#007bff;color:white;">Send</button>
+                    </div>`;
+                    document.getElementById("send-btn").onclick = send;
+                }
+            }
+        });
+
+        listenMessages();
+    } else {
+        document.getElementById("auth-section").style.display="block";
+        document.getElementById("chat-section").style.display="none";
+    }
+});
+</script>
+</body>
+</html>
